@@ -1,0 +1,148 @@
+-- BESA Lucky Draw V2 — run in SQL Editor of the existing project. Preserves all existing data.
+begin;
+create or replace function public.besa_command(command text, payload jsonb default '{}'::jsonb, player_token uuid default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  s jsonb; g integer; is_admin boolean := public.besa_is_admin();
+  all_ids jsonb; available jsonb; pid integer; n integer; idx integer;
+  gift_idx integer; selected integer; giftid integer; winner jsonb;
+  history jsonb; gifts jsonb; songs jsonb; elapsed bigint; now_ms bigint;
+  removed text := ''; media_key text; title text; kind text; correct boolean;
+  song_pool jsonb; song_key text; song_count integer;
+begin
+  if command = 'state' then
+    select data into s from public.besa_game where id=1;
+  else
+    if command <> 'join' and not is_admin then raise exception 'Ky veprim kërkon administrator.' using errcode='42501'; end if;
+    select data into s from public.besa_game where id=1 for update;
+  end if;
+  if s is null then raise exception 'Databaza nuk është inicializuar.'; end if;
+  g := (s->>'generation')::integer;
+  select coalesce(jsonb_agg(p.id order by p.id),'[]'::jsonb) into all_ids
+    from public.besa_participants p where p.generation=g;
+  select coalesce(jsonb_agg(a.id order by a.id),'[]'::jsonb) into available
+    from jsonb_array_elements_text(all_ids) a_id
+    cross join lateral (select a_id::integer as id) a
+    where not exists(select 1 from jsonb_array_elements(s->'history') h where (h->>'id')::integer=a.id);
+  if player_token is not null then
+    select p.id into pid from public.besa_participants p where p.generation=g and p.token=player_token;
+  end if;
+  -- The candidate pool excludes ONLY tracks correctly guessed this game.
+  -- Incorrect answers remain eligible, including immediately in the next round.
+  history:=s->'history'; songs:=s->'songs';
+  select coalesce(jsonb_agg(t->>'key'),'[]'::jsonb) into song_pool
+    from jsonb_array_elements(songs) t
+    where t->>'key' is not null and not exists (
+      select 1 from jsonb_array_elements(history) h
+      where h->>'songKey'=t->>'key' and h->'correct'='true'::jsonb
+    );
+  song_count:=jsonb_array_length(song_pool);
+  if command='state' then
+    if is_admin and s->>'phase'='song' then
+      select h->>'songKey' into song_key from jsonb_array_elements(history) h
+        where (h->>'id')::integer=(s->>'selected')::integer;
+    end if;
+    if not is_admin then
+      select coalesce(jsonb_agg(h-'songKey' order by ord),'[]'::jsonb) into history
+      from jsonb_array_elements(history) with ordinality x(h,ord);
+      s:=s||jsonb_build_object('songs','[]'::jsonb,'history',history);
+    end if;
+    return s||jsonb_build_object('total',jsonb_array_length(all_ids),'available',available,'playerId',pid,'admin',is_admin,'currentSong',song_key,'songsRemaining',case when is_admin then song_count else 0 end);
+  end if;
+  if command='join' then
+    if player_token is null then raise exception 'Token i pavlefshëm.'; end if;
+    if pid is not null then return jsonb_build_object('id',pid); end if;
+    if not (s->>'open')::boolean then raise exception 'Regjistrimi është mbyllur.'; end if;
+    select coalesce(max(p.id),0)+1 into pid from public.besa_participants p where p.generation=g;
+    insert into public.besa_participants(generation,id,token) values(g,pid,player_token);
+    return jsonb_build_object('id',pid);
+  end if;
+
+  now_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  elapsed:=now_ms-(s->>'started')::bigint;
+  selected:=(s->>'selected')::integer;
+  history:=s->'history'; gifts:=s->'gifts'; songs:=s->'songs';
+  select ord::integer-1 into idx from jsonb_array_elements(history) with ordinality h(v,ord) where (v->>'id')::integer=selected;
+  case command
+  when 'registration' then
+    s:=jsonb_set(s,'{open}',to_jsonb(coalesce((payload->>'open')::boolean,false)));
+  when 'spin' then
+    if s->>'phase'<>'draw' then raise exception 'Përfundo raundin aktual.'; end if;
+    if not exists(select 1 from jsonb_array_elements(gifts) x where x->>'awardedTo' is null) then raise exception 'Të gjitha dhuratat janë fituar.'; end if;
+    n:=jsonb_array_length(available);
+    if n=0 then raise exception 'Nuk ka pjesëmarrës në short.'; end if;
+    if song_count=0 then raise exception 'Nuk ka këngë të mbetura. Ngarko muzikë MP3 në panelin e administratorit.'; end if;
+    selected:=(available->>floor(random()*n)::integer)::integer;
+    song_key:=song_pool->>floor(random()*song_count)::integer;
+    history:=history||jsonb_build_array(jsonb_build_object('id',selected,'correct',null,'giftId',null,'songKey',song_key));
+    s:=s||jsonb_build_object('drawPool',available,'selected',selected,'history',history,'phase','song','started',now_ms,'giftPool','[]'::jsonb,'giftWinner',null);
+  when 'prepare-song' then
+    -- Supports an unfinished round from the previous version.
+    if s->>'phase'<>'song' or idx is null then raise exception 'Nuk ka raund aktiv.'; end if;
+    if history->idx->>'songKey' is not null then return jsonb_build_object('ok',true); end if;
+    if song_count=0 then raise exception 'Ngarko muzikë MP3 fillimisht.'; end if;
+    song_key:=song_pool->>floor(random()*song_count)::integer;
+    s:=jsonb_set(s,'{history}',jsonb_set(history,array[idx::text,'songKey'],to_jsonb(song_key),true));
+  when 'answer' then
+    if s->>'phase'<>'song' or idx is null or elapsed<7800 then raise exception 'Prit përfundimin e shortit.'; end if;
+    if jsonb_typeof(payload->'correct') is distinct from 'boolean' then raise exception 'Përgjigje e pavlefshme.'; end if;
+    correct:=(payload->>'correct')::boolean;
+    history:=jsonb_set(history,array[idx::text,'correct'],to_jsonb(correct));
+    s:=s||jsonb_build_object('history',history,'phase',case when correct then 'gift' else 'miss' end,'started',0);
+  when 'gift-spin' then
+    if s->>'phase'<>'gift' or idx is null then raise exception 'Konfirmo përgjigjen e saktë fillimisht.'; end if;
+    select coalesce(jsonb_agg((x->>'id')::integer order by (x->>'id')::integer),'[]'::jsonb) into available from jsonb_array_elements(gifts) x where x->>'awardedTo' is null;
+    n:=jsonb_array_length(available);
+    if n=0 then raise exception 'Nuk ka më dhurata.'; end if;
+    giftid:=(available->>floor(random()*n)::integer)::integer;
+    select ord::integer-1 into gift_idx from jsonb_array_elements(gifts) with ordinality x(v,ord) where (v->>'id')::integer=giftid;
+    gifts:=jsonb_set(gifts,array[gift_idx::text,'awardedTo'],to_jsonb(selected));
+    history:=jsonb_set(history,array[idx::text,'giftId'],to_jsonb(giftid));
+    s:=s||jsonb_build_object('giftPool',available,'giftWinner',giftid,'gifts',gifts,'history',history,'phase','won','started',now_ms);
+  when 'next' then
+    if s->>'phase' not in ('won','miss') or (s->>'phase'='won' and elapsed<7800) then raise exception 'Përfundo raundin aktual.'; end if;
+    s:=s||jsonb_build_object('phase','draw','selected',null,'started',0,'giftWinner',null,'drawPool','[]'::jsonb,'giftPool','[]'::jsonb);
+  when 'gift-title' then
+    title:=left(trim(coalesce(payload->>'title','')),80);
+    select ord::integer-1 into gift_idx from jsonb_array_elements(gifts) with ordinality x(v,ord) where (v->>'id')::integer=(payload->>'id')::integer and v->>'awardedTo' is null;
+    if gift_idx is null or title='' then raise exception 'Emër jo i vlefshëm.'; end if;
+    s:=jsonb_set(s,'{gifts}',jsonb_set(gifts,array[gift_idx::text,'title'],to_jsonb(title)));
+  when 'upload' then
+    kind:=payload->>'kind'; media_key:=payload->>'key';
+    if kind not in ('song','gift') or media_key is null or media_key !~ ('^'||kind||'-[0-9a-f-]{36}$') then raise exception 'Skedar i pavlefshëm.'; end if;
+    if not exists(select 1 from storage.objects o where o.bucket_id=case when kind='song' then 'besa-songs' else 'besa-gifts' end and o.name=media_key) then raise exception 'Skedari nuk u ngarkua.'; end if;
+    if kind='song' then
+      if exists(select 1 from jsonb_array_elements(songs) x where x->>'id'=media_key) then return jsonb_build_object('ok',true); end if;
+      songs:=songs||jsonb_build_array(jsonb_build_object('id',media_key,'title',left(coalesce(nullif(trim(payload->>'title'),''),'Kënga'),150),'key',media_key));
+      s:=jsonb_set(s,'{songs}',songs);
+    else
+      select ord::integer-1 into gift_idx from jsonb_array_elements(gifts) with ordinality x(v,ord) where (v->>'id')::integer=(payload->>'giftId')::integer and v->>'awardedTo' is null;
+      if gift_idx is null then raise exception 'Dhurata nuk mund të ndryshohet.'; end if;
+      removed:=gifts->gift_idx->>'image';
+      s:=jsonb_set(s,'{gifts}',jsonb_set(gifts,array[gift_idx::text,'image'],to_jsonb(media_key)));
+    end if;
+  when 'song-delete' then
+    if s->>'phase'='song' and idx is not null and history->idx->>'songKey'=payload->>'id' then
+      raise exception 'Nuk mund të heqësh këngën e raundit aktiv.';
+    end if;
+    select x->>'key' into removed from jsonb_array_elements(songs) x where x->>'id'=payload->>'id';
+    select coalesce(jsonb_agg(x order by ord),'[]'::jsonb) into songs from jsonb_array_elements(songs) with ordinality t(x,ord) where x->>'id' is distinct from payload->>'id';
+    s:=jsonb_set(s,'{songs}',songs);
+  when 'reset' then
+    if payload->>'confirm' is distinct from 'RESET' then raise exception 'Konfirmimi mungon.'; end if;
+    if not coalesce((payload->>'keepParticipants')::boolean,false) then
+      g:=g+1;
+    end if;
+    select jsonb_agg(jsonb_set(x,'{awardedTo}','null'::jsonb) order by ord) into gifts from jsonb_array_elements(gifts) with ordinality t(x,ord);
+    s:=public.besa_initial(g)||jsonb_build_object('gifts',gifts,'songs',songs);
+  else
+    raise exception 'Veprim i panjohur.';
+  end case;
+  update public.besa_game set data=s where id=1;
+  return jsonb_build_object('ok',true,'removed',coalesce(removed,''));
+end;
+$$;
+revoke all on function public.besa_command(text,jsonb,uuid) from public, anon, authenticated;
+grant execute on function public.besa_command(text,jsonb,uuid) to anon, authenticated;
+
+commit;

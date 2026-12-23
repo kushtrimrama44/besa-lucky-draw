@@ -99,3 +99,22 @@
   .song-stage h2{font-size:clamp(24px,3vw,42px)}
 }
 @media(max-width:750px){.wall-answer-actions button{flex-basis:100%}.stage-heading-title{gap:8px}}
+
+/* Automatic music feedback on the primary video wall. */
+.wall-music-controls{display:flex;align-items:center;justify-content:center;min-height:34px;color:#c5d5ed;font-weight:700;font-size:clamp(14px,1.4vw,20px)}
+.wall-music-controls .secondary{min-height:38px;padding:7px 16px}
+.music-playing{color:#76edbd}
+.wall-action{min-height:54px;font-size:clamp(18px,1.65vw,26px);padding:10px 28px}
+.wall-action-error a{color:inherit;text-decoration:underline}
+@media(min-width:751px) and (min-height:550px){
+  .song-stage{gap:clamp(5px,1vh,12px)}
+  .song-stage .hero-number{font-size:clamp(66px,15vh,168px)}
+  .song-stage .sound-bars{height:clamp(60px,12vh,100px)}
+}
+
+.wall-footer-controls{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.wall-footer-controls .small{min-height:34px;padding:6px 12px;font-size:14px}
+@media(max-width:750px){.stage-footer{flex-wrap:wrap;gap:8px}.wall-footer-controls{justify-content:flex-start}}
+
+.wall-play{min-width:clamp(150px,18vw,260px);min-height:clamp(44px,6vh,62px);font-weight:900;font-size:clamp(19px,2vw,30px);background:#f1d18b;color:#14213b;border:1px solid #f9e5b5;letter-spacing:.04em}
+.wall-play:hover:not(:disabled){background:#ffe4a9}

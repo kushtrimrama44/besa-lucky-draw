@@ -43,6 +43,7 @@ declare
   gift_idx integer; selected integer; giftid integer; winner jsonb;
   history jsonb; gifts jsonb; songs jsonb; elapsed bigint; now_ms bigint;
   removed text := ''; media_key text; title text; kind text; correct boolean;
+  song_pool jsonb; song_key text; song_count integer;
 begin
   if command = 'state' then
     select data into s from public.besa_game where id=1;
@@ -61,9 +62,27 @@ begin
   if player_token is not null then
     select p.id into pid from public.besa_participants p where p.generation=g and p.token=player_token;
   end if;
+  -- The candidate pool excludes ONLY tracks correctly guessed this game.
+  -- Incorrect answers remain eligible, including immediately in the next round.
+  history:=s->'history'; songs:=s->'songs';
+  select coalesce(jsonb_agg(t->>'key'),'[]'::jsonb) into song_pool
+    from jsonb_array_elements(songs) t
+    where t->>'key' is not null and not exists (
+      select 1 from jsonb_array_elements(history) h
+      where h->>'songKey'=t->>'key' and h->'correct'='true'::jsonb
+    );
+  song_count:=jsonb_array_length(song_pool);
   if command='state' then
-    if not is_admin then s:=jsonb_set(s,'{songs}','[]'::jsonb); end if;
-    return s||jsonb_build_object('total',jsonb_array_length(all_ids),'available',available,'playerId',pid,'admin',is_admin);
+    if is_admin and s->>'phase'='song' then
+      select h->>'songKey' into song_key from jsonb_array_elements(history) h
+        where (h->>'id')::integer=(s->>'selected')::integer;
+    end if;
+    if not is_admin then
+      select coalesce(jsonb_agg(h-'songKey' order by ord),'[]'::jsonb) into history
+      from jsonb_array_elements(history) with ordinality x(h,ord);
+      s:=s||jsonb_build_object('songs','[]'::jsonb,'history',history);
+    end if;
+    return s||jsonb_build_object('total',jsonb_array_length(all_ids),'available',available,'playerId',pid,'admin',is_admin,'currentSong',song_key,'songsRemaining',case when is_admin then song_count else 0 end);
   end if;
   if command='join' then
     if player_token is null then raise exception 'Token i pavlefshëm.'; end if;
@@ -87,9 +106,18 @@ begin
     if not exists(select 1 from jsonb_array_elements(gifts) x where x->>'awardedTo' is null) then raise exception 'Të gjitha dhuratat janë fituar.'; end if;
     n:=jsonb_array_length(available);
     if n=0 then raise exception 'Nuk ka pjesëmarrës në short.'; end if;
+    if song_count=0 then raise exception 'Nuk ka këngë të mbetura. Ngarko muzikë MP3 në panelin e administratorit.'; end if;
     selected:=(available->>floor(random()*n)::integer)::integer;
-    history:=history||jsonb_build_array(jsonb_build_object('id',selected,'correct',null,'giftId',null));
+    song_key:=song_pool->>floor(random()*song_count)::integer;
+    history:=history||jsonb_build_array(jsonb_build_object('id',selected,'correct',null,'giftId',null,'songKey',song_key));
     s:=s||jsonb_build_object('drawPool',available,'selected',selected,'history',history,'phase','song','started',now_ms,'giftPool','[]'::jsonb,'giftWinner',null);
+  when 'prepare-song' then
+    -- Supports an unfinished round from the previous version.
+    if s->>'phase'<>'song' or idx is null then raise exception 'Nuk ka raund aktiv.'; end if;
+    if history->idx->>'songKey' is not null then return jsonb_build_object('ok',true); end if;
+    if song_count=0 then raise exception 'Ngarko muzikë MP3 fillimisht.'; end if;
+    song_key:=song_pool->>floor(random()*song_count)::integer;
+    s:=jsonb_set(s,'{history}',jsonb_set(history,array[idx::text,'songKey'],to_jsonb(song_key),true));
   when 'answer' then
     if s->>'phase'<>'song' or idx is null or elapsed<7800 then raise exception 'Prit përfundimin e shortit.'; end if;
     if jsonb_typeof(payload->'correct') is distinct from 'boolean' then raise exception 'Përgjigje e pavlefshme.'; end if;
@@ -129,6 +157,9 @@ begin
       s:=jsonb_set(s,'{gifts}',jsonb_set(gifts,array[gift_idx::text,'image'],to_jsonb(media_key)));
     end if;
   when 'song-delete' then
+    if s->>'phase'='song' and idx is not null and history->idx->>'songKey'=payload->>'id' then
+      raise exception 'Nuk mund të heqësh këngën e raundit aktiv.';
+    end if;
     select x->>'key' into removed from jsonb_array_elements(songs) x where x->>'id'=payload->>'id';
     select coalesce(jsonb_agg(x order by ord),'[]'::jsonb) into songs from jsonb_array_elements(songs) with ordinality t(x,ord) where x->>'id' is distinct from payload->>'id';
     s:=jsonb_set(s,'{songs}',songs);

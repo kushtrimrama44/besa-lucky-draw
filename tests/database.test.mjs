@@ -51,21 +51,52 @@ test('full event and admin permissions on PostgreSQL',async()=>{
   await cmd('upload',{kind:'song',key:song,title:'Test MP3'});
   await cmd('upload',{kind:'gift',key:image,giftId:1});
   let chosen=new Set(), won=new Set();
+  // Existing uploads and registrations survive the production upgrade.
+  await db.exec('reset role;');
+  await db.exec(await readFile(new URL('../supabase/update-v2.sql',import.meta.url),'utf8'));
+  await db.exec('set role authenticated;');
   await cmd('spin');
   let state=await cmd('state'); chosen.add(state.selected);
+  assert.equal(state.currentSong,song);
+  await assert.rejects(cmd('song-delete',{id:song}),/raundit aktiv/);
+  await user();
+  const anonymous=await cmd('state');
+  assert.equal(anonymous.currentSong,null);
+  assert.equal(anonymous.songs.length,0);
+  assert.equal(anonymous.history.some(h=>h.songKey!==undefined),false);
+  await user(true);
   assert.equal(state.available.length,7);
   await assert.rejects(cmd('answer',{correct:false}),/Prit/);
   await finishSpin();
   await cmd('answer',{correct:false});
   assert.equal((await cmd('state')).phase,'miss');
   await cmd('next');
-  for(let i=0;i<6;i++){
+  // An incorrect answer leaves the same track eligible (only one uploaded).
+  // After the correct answer it must never return during this event.
+  await cmd('spin');state=await cmd('state');
+  assert.equal(state.currentSong,song);
+  assert(!chosen.has(state.selected));chosen.add(state.selected);
+  await finishSpin();await cmd('answer',{correct:true});
+  assert.equal((await cmd('state')).songsRemaining,0);
+  await cmd('gift-spin');state=await cmd('state');won.add(state.giftWinner);
+  await finishSpin();await cmd('next');
+  const before=await cmd('state');
+  await assert.rejects(cmd('spin'),/këngë të mbetura/);
+  assert.equal((await cmd('state')).available.length,before.available.length);
+  const guessed=new Set([song]);
+  for(let i=0;i<5;i++){
+    const key='song-'+uuid(120+i);
+    await db.exec(`reset role; insert into storage.objects(bucket_id,name) values ('besa-songs','${key}'); set role authenticated;`);
+    await cmd('upload',{kind:'song',key,title:'MP3 '+i});
+  }
+  for(let i=0;i<5;i++){
     await cmd('spin');state=await cmd('state');
+    assert(!guessed.has(state.currentSong));guessed.add(state.currentSong);
     assert(!chosen.has(state.selected));chosen.add(state.selected);
     await finishSpin();await cmd('answer',{correct:true});
     await cmd('gift-spin');state=await cmd('state');
     assert(!won.has(state.giftWinner));won.add(state.giftWinner);
-    assert.equal(state.gifts.filter(g=>g.awardedTo===null).length,5-i);
+    assert.equal(state.gifts.filter(g=>g.awardedTo===null).length,4-i);
     await finishSpin();await cmd('next');
   }
   await assert.rejects(cmd('spin'),/dhuratat/);
@@ -73,7 +104,7 @@ test('full event and admin permissions on PostgreSQL',async()=>{
   state=await cmd('state');
   assert.equal(state.available.length,8);assert.equal(state.gifts.filter(g=>g.awardedTo===null).length,6);
   assert.equal(state.gifts[0].title,'Çmimi i parë');assert.equal(state.gifts[0].image,image);
-  assert.equal(state.songs.length,1);
+  assert.equal(state.songs.length,6);assert.equal(state.songsRemaining,6);
   await user();state=await cmd('state');assert.equal(state.songs.length,0);
   await assert.rejects(cmd('reset',{confirm:'RESET'}),/administrator/);
   await user(true);await cmd('reset',{confirm:'RESET',keepParticipants:false});
