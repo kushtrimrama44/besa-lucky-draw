@@ -72,7 +72,21 @@ function Wheel({items,labels,images,target,started}:{items:number[],labels?:stri
  return <div className={'wheel-wrap fortune-wheel'+(landed?' wheel-landed':'')}><div className="wheel-pointer"/><canvas ref={canvas} aria-label={labels?'SPIN i dhuratave':'SPIN i pjesëmarrësve'} style={{transform:'rotate('+rotation+'deg)'}}/><div className="wheel-hub"><span>{landed&&!labels?String(target):'SPIN'}</span></div></div>
 }
 function Status({s}:{s:State}){return <div className="stats"><div><span>Pjesëmarrës</span><strong>{s.total}</strong></div><div><span>Në short</span><strong>{s.available.length}</strong></div><div><span>Dhurata të mbetura</span><strong>{s.gifts.filter(g=>g.awardedTo===null).length}<small>/6</small></strong></div></div>}
-function QR(){const [qr,setQr]=useState('');useEffect(()=>{const u=new URL(location.href);u.search='?join=1';u.hash='';QRCode.toDataURL(u.href,{width:450,margin:2,errorCorrectionLevel:'M'}).then(setQr).catch(()=>setQr(''))},[]);return <div className="qr-card"><div className="qr-code">{qr?<img src={qr} alt="Skano QR për t'u regjistruar"/>:<span>Duke krijuar QR...</span>}</div><h3>Skano & merr numrin</h3><p>Hap kamerën e telefonit dhe skano QR-në.</p><a className="button secondary" href="?join=1">Bashkohu në lojë</a></div>}
+function QR(){
+ const [qr,setQr]=useState('');
+ const dialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{const u=new URL(location.href);u.search='?join=1';u.hash='';QRCode.toDataURL(u.href,{width:1200,margin:4,errorCorrectionLevel:'M'}).then(setQr).catch(()=>setQr(''))},[]);
+ function openQR(){if(qr)dialog.current?.showModal()}
+ return <div className="qr-card">
+   <h3>Skano & merr numrin</h3>
+   <button className="qr-code qr-expand" onClick={openQR} disabled={!qr} aria-label="Zmadho QR-në">{qr?<img src={qr} alt="Skano QR për t'u regjistruar"/>:<span>Duke krijuar QR...</span>}</button>
+   <div className="qr-actions"><a className="button secondary" href="?join=1">Bashkohu në lojë</a><button className="secondary" disabled={!qr} onClick={openQR}>Zmadho QR</button></div>
+   <dialog ref={dialog} className="qr-fullscreen" aria-labelledby="qr-fullscreen-title">
+     <div className="qr-fullscreen-content"><button className="secondary qr-close" onClick={()=>dialog.current?.close()} aria-label="Mbyll QR-në">× Mbyll</button><h2 id="qr-fullscreen-title">Skano & merr numrin</h2>{qr&&<img className="qr-large-image" src={qr} alt="QR për regjistrim në BESA Lucky Draw"/>}<a href="?join=1" className="button secondary">Bashkohu në lojë</a></div>
+   </dialog>
+ </div>
+}
+
 // SPIN may prepare the audio, but only the explicit PLAY action grants
 // permission to start playback for the active round.
 type MusicStatus='idle'|'locked'|'loading'|'ready'|'playing'|'ended'|'error';

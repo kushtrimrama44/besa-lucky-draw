@@ -118,3 +118,32 @@
 
 .wall-play{min-width:clamp(150px,18vw,260px);min-height:clamp(44px,6vh,62px);font-weight:900;font-size:clamp(19px,2vw,30px);background:#f1d18b;color:#14213b;border:1px solid #f9e5b5;letter-spacing:.04em}
 .wall-play:hover:not(:disabled){background:#ffe4a9}
+
+
+/* Larger, high-contrast registration QR for large event halls. */
+.qr-card h3{font-size:clamp(23px,2vw,38px);line-height:1.1;margin:0;color:#fff;white-space:normal}
+.qr-card .qr-code{width:min(100%,340px);padding:0;border:0;overflow:hidden;border-radius:12px;flex:none;background:#fff;display:block;line-height:0}
+.qr-card .qr-code img{display:block;width:100%;height:auto;border-radius:0;image-rendering:pixelated}
+.qr-expand{cursor:zoom-in}
+.qr-expand:hover:not(:disabled){background:white;box-shadow:0 0 0 4px #efd08866}
+.qr-code span{display:block;padding:20px;color:#14213b;line-height:1.25}
+.qr-actions{display:flex;gap:8px;justify-content:center;width:100%;flex-wrap:wrap}
+.qr-card .qr-actions .button,.qr-card .qr-actions button{width:auto;min-height:36px;flex:1;padding:7px 10px;font-size:clamp(12px,1.15vw,17px);white-space:nowrap}
+.qr-fullscreen{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;background:#071428;color:#fff;z-index:100;padding:12px;overflow:auto}
+.qr-fullscreen::backdrop{background:#071428}
+.qr-fullscreen-content{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:clamp(8px,1.5vh,20px);width:100%;min-height:calc(100svh - 24px)}
+.qr-fullscreen-content h2{font-size:clamp(28px,4vw,64px);line-height:1.1;text-align:center;margin:0;padding:0 90px}
+.qr-large-image{display:block;width:min(100%,74svh,1000px);height:auto;object-fit:contain;image-rendering:pixelated;border-radius:10px}
+.qr-fullscreen-content>.button{width:auto;font-size:clamp(17px,1.8vw,27px);min-height:45px}
+.qr-close{position:absolute;top:4px;right:4px}
+@media(min-width:751px) and (min-height:550px){
+  .stage-aside{flex:0 0 clamp(320px,30vw,570px);max-width:none;gap:10px;min-height:0}
+  .stage-aside .qr-card{padding:clamp(8px,1.2vh,15px);gap:clamp(6px,1vh,11px);flex-shrink:0}
+  .stage-aside .qr-code{width:min(100%,clamp(180px,41vh,520px))}
+  .stage-aside .mini{padding:clamp(8px,1.2vh,16px)}
+}
+@media(max-width:750px){
+  .qr-card{flex:1 1 100%!important}
+  .qr-fullscreen-content h2{padding:40px 5px 0}
+  .qr-large-image{width:min(100%,70svh)}
+}
