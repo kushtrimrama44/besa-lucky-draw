@@ -137,6 +137,15 @@ begin
   when 'next' then
     if s->>'phase' not in ('won','miss') or (s->>'phase'='won' and elapsed<7800) then raise exception 'Përfundo raundin aktual.'; end if;
     s:=s||jsonb_build_object('phase','draw','selected',null,'started',0,'giftWinner',null,'drawPool','[]'::jsonb,'giftPool','[]'::jsonb);
+  when 'gift-add' then
+    -- Preserve all configured and awarded gifts; the new ID is unique under
+    -- the existing game row lock. New gifts enter the next eligible pool.
+    select coalesce(max((x->>'id')::integer),0)+1 into giftid
+      from jsonb_array_elements(gifts) x;
+    title:=left(trim(coalesce(payload->>'title','')),80);
+    if title='' then title:='Dhurata '||giftid; end if;
+    gifts:=gifts||jsonb_build_array(jsonb_build_object('id',giftid,'title',title,'image','','awardedTo',null));
+    s:=jsonb_set(s,'{gifts}',gifts);
   when 'gift-title' then
     title:=left(trim(coalesce(payload->>'title','')),80);
     select ord::integer-1 into gift_idx from jsonb_array_elements(gifts) with ordinality x(v,ord) where (v->>'id')::integer=(payload->>'id')::integer and v->>'awardedTo' is null;

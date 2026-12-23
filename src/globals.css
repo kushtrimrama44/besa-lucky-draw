@@ -147,3 +147,29 @@
   .qr-fullscreen-content h2{padding:40px 5px 0}
   .qr-large-image{width:min(100%,70svh)}
 }
+
+
+/* Full-video-wall confetti, with two bursts and a distributed shower.
+   The overlay never takes clicks or affects the layout. */
+.gift-celebration{position:fixed;inset:0;z-index:70;pointer-events:none;overflow:hidden;contain:layout paint;isolation:isolate}
+.gift-celebration i{position:absolute;display:block;will-change:transform,opacity;opacity:0;animation-fill-mode:both}
+.gift-celebration .celebration-rain{top:-32px;animation-name:celebration-rain-fall;animation-timing-function:linear}
+.gift-celebration .celebration-burst{top:78%;animation-name:celebration-burst-fire;animation-timing-function:cubic-bezier(.12,.62,.24,1)}
+@keyframes celebration-rain-fall{
+ 0%{opacity:0;transform:translate3d(0,-7vh,0) rotate(0deg)}
+ 7%{opacity:1}
+ 87%{opacity:1}
+ 100%{opacity:0;transform:translate3d(var(--drift),112vh,0) rotate(var(--turn))}
+}
+@keyframes celebration-burst-fire{
+ 0%{opacity:0;transform:translate3d(0,0,0) rotate(0deg) scale(.5)}
+ 5%{opacity:1}
+ 33%{opacity:1;transform:translate3d(var(--launch-x),var(--launch-y),0) rotate(calc(var(--turn) * .4)) scale(1.05)}
+ 78%{opacity:1}
+ 100%{opacity:0;transform:translate3d(var(--end-x),38vh,0) rotate(var(--turn)) scale(.8)}
+}
+@media(prefers-reduced-motion:reduce){
+ .gift-celebration .celebration-burst{display:none}
+ .gift-celebration .celebration-rain{animation-name:celebration-gentle}
+ @keyframes celebration-gentle{0%{opacity:0;transform:translateY(20vh)}18%{opacity:.8}85%{opacity:.8}100%{opacity:0;transform:translateY(100vh)}}
+}

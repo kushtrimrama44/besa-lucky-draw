@@ -54,6 +54,7 @@ test('full event and admin permissions on PostgreSQL',async()=>{
   // Existing uploads and registrations survive the production upgrade.
   await db.exec('reset role;');
   await db.exec(await readFile(new URL('../supabase/update-v2.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../supabase/update-v5.sql',import.meta.url),'utf8'));
   await db.exec('set role authenticated;');
   await cmd('spin');
   let state=await cmd('state'); chosen.add(state.selected);
@@ -100,11 +101,41 @@ test('full event and admin permissions on PostgreSQL',async()=>{
     await finishSpin();await cmd('next');
   }
   await assert.rejects(cmd('spin'),/dhuratat/);
+  // Add two new gifts AFTER the initial six were awarded. Existing winners,
+  // photos and titles must remain intact, and only the new gifts can win.
+  await user();
+  await assert.rejects(cmd('gift-add',{}),/administrator/);
+  assert.equal((await cmd('join',{},uuid(18))).id,9);
+  await user(true);
+  await cmd('gift-add',{title:'Dhurata speciale'});
+  await cmd('gift-add',{});
+  state=await cmd('state');
+  assert.equal(state.gifts.length,8);
+  assert.equal(new Set(state.gifts.map(g=>g.id)).size,8);
+  assert.equal(state.gifts[6].title,'Dhurata speciale');
+  assert.equal(state.gifts[7].title,'Dhurata 8');
+  assert.equal(state.gifts.filter(g=>g.awardedTo===null).length,2);
+  assert.equal(state.gifts[0].title,'Çmimi i parë');assert.equal(state.gifts[0].image,image);
+  for(let i=0;i<2;i++){
+    const key='song-'+uuid(130+i);
+    await db.exec(`reset role; insert into storage.objects(bucket_id,name) values ('besa-songs','${key}'); set role authenticated;`);
+    await cmd('upload',{kind:'song',key,title:'MP3 ekstra '+i});
+  }
+  for(let i=0;i<2;i++){
+    await cmd('spin');state=await cmd('state');
+    assert(!guessed.has(state.currentSong));guessed.add(state.currentSong);
+    assert(!chosen.has(state.selected));chosen.add(state.selected);
+    await finishSpin();await cmd('answer',{correct:true});await cmd('gift-spin');state=await cmd('state');
+    assert([7,8].includes(state.giftWinner));assert(!won.has(state.giftWinner));won.add(state.giftWinner);
+    assert.equal(state.gifts.filter(g=>g.awardedTo===null).length,1-i);
+    await finishSpin();await cmd('next');
+  }
+  assert.equal(won.size,8);
   await cmd('reset',{confirm:'RESET',keepParticipants:true});
   state=await cmd('state');
-  assert.equal(state.available.length,8);assert.equal(state.gifts.filter(g=>g.awardedTo===null).length,6);
+  assert.equal(state.available.length,9);assert.equal(state.gifts.filter(g=>g.awardedTo===null).length,8);
   assert.equal(state.gifts[0].title,'Çmimi i parë');assert.equal(state.gifts[0].image,image);
-  assert.equal(state.songs.length,6);assert.equal(state.songsRemaining,6);
+  assert.equal(state.songs.length,8);assert.equal(state.songsRemaining,8);
   await user();state=await cmd('state');assert.equal(state.songs.length,0);
   await assert.rejects(cmd('reset',{confirm:'RESET'}),/administrator/);
   await user(true);await cmd('reset',{confirm:'RESET',keepParticipants:false});
