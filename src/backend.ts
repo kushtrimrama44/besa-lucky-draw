@@ -62,6 +62,10 @@ export async function api(path: string, body?: any) {
     return result;
   }
   const result=await cmd(path,body);
-  if(path==='song-delete' && result?.removed) await client().storage.from('besa-songs').remove([result.removed]);
+  if((path==='song-delete'||path==='gift-delete') && result?.removed){
+    // Metadata is already committed; a storage cleanup failure must not
+    // restore or accidentally delete another gift.
+    await client().storage.from(path==='gift-delete'?'besa-gifts':'besa-songs').remove([result.removed]);
+  }
   return result;
 }

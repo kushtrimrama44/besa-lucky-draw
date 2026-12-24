@@ -140,12 +140,30 @@ begin
   when 'gift-add' then
     -- Preserve all configured and awarded gifts; the new ID is unique under
     -- the existing game row lock. New gifts enter the next eligible pool.
-    select coalesce(max((x->>'id')::integer),0)+1 into giftid
+    select greatest(coalesce(max((x->>'id')::integer),0),coalesce((s->>'giftSeq')::integer,0))+1 into giftid
       from jsonb_array_elements(gifts) x;
     title:=left(trim(coalesce(payload->>'title','')),80);
     if title='' then title:='Dhurata '||giftid; end if;
     gifts:=gifts||jsonb_build_array(jsonb_build_object('id',giftid,'title',title,'image','','awardedTo',null));
-    s:=jsonb_set(s,'{gifts}',gifts);
+    s:=s||jsonb_build_object('gifts',gifts,'giftSeq',giftid);
+  when 'gift-delete' then
+    if payload->>'confirm' is distinct from 'DELETE' then raise exception 'Konfirmimi i fshirjes mungon.'; end if;
+    giftid:=(payload->>'id')::integer;
+    select ord::integer-1 into gift_idx from jsonb_array_elements(gifts) with ordinality x(v,ord)
+      where (v->>'id')::integer=giftid;
+    if gift_idx is null then raise exception 'Dhurata nuk ekziston.'; end if;
+    if gifts->gift_idx->>'awardedTo' is not null
+       or exists(select 1 from jsonb_array_elements(history) h where (h->>'giftId')::integer=giftid)
+    then raise exception 'Dhurata është fituar dhe nuk mund të fshihet.'; end if;
+    if s->>'phase'='won' and elapsed<7800 then raise exception 'Prit përfundimin e SPIN-it të dhuratave.'; end if;
+    if s->>'phase' in ('song','gift') and (select count(*) from jsonb_array_elements(gifts) x where x->>'awardedTo' is null)<=1
+      then raise exception 'Duhet të mbetet një dhuratë për raundin aktual.'; end if;
+    -- Keep the highest allocated ID even when the last-added gift is deleted.
+    select greatest(coalesce(max((x->>'id')::integer),0),coalesce((s->>'giftSeq')::integer,0)) into n
+      from jsonb_array_elements(gifts) x;
+    removed:=gifts->gift_idx->>'image';
+    gifts:=gifts-gift_idx;
+    s:=s||jsonb_build_object('gifts',gifts,'giftSeq',n);
   when 'gift-title' then
     title:=left(trim(coalesce(payload->>'title','')),80);
     select ord::integer-1 into gift_idx from jsonb_array_elements(gifts) with ordinality x(v,ord) where (v->>'id')::integer=(payload->>'id')::integer and v->>'awardedTo' is null;
@@ -177,8 +195,8 @@ begin
     if not coalesce((payload->>'keepParticipants')::boolean,false) then
       g:=g+1;
     end if;
-    select jsonb_agg(jsonb_set(x,'{awardedTo}','null'::jsonb) order by ord) into gifts from jsonb_array_elements(gifts) with ordinality t(x,ord);
-    s:=public.besa_initial(g)||jsonb_build_object('gifts',gifts,'songs',songs);
+    select coalesce(jsonb_agg(jsonb_set(x,'{awardedTo}','null'::jsonb) order by ord),'[]'::jsonb) into gifts from jsonb_array_elements(gifts) with ordinality t(x,ord);
+    s:=public.besa_initial(g)||jsonb_build_object('gifts',gifts,'songs',songs,'giftSeq',coalesce((s->>'giftSeq')::integer,0));
   else
     raise exception 'Veprim i panjohur.';
   end case;
